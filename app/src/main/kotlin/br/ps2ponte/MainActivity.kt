@@ -42,6 +42,7 @@ import android.widget.TextView
 import android.widget.Toast
 import br.ps2ponte.core.ferramentas.Catalogo
 import br.ps2ponte.core.ferramentas.OrganizadorPs1
+import br.ps2ponte.core.vmc.OrganizadorVmc
 import br.ps2ponte.core.fs.VFile
 import br.ps2ponte.priv.Privilegio
 import rikka.shizuku.Shizuku
@@ -605,12 +606,14 @@ class MainActivity : Activity() {
     private fun detalhesJogo(j: Catalogo.Item) {
         val pasta = pastaUsavel() ?: return
         fundo.execute {
-            val ficha = j.id?.let { id -> try { Ferramentas.ficha(Ferramentas.raizDe(this, pasta), id) } catch (e: Exception) { emptyMap() } } ?: emptyMap()
-            runOnUiThread { if (!isFinishing) mostrarDetalhes(j, ficha) }
+            val raiz = try { Ferramentas.raizDe(this, pasta) } catch (e: Exception) { null }
+            val ficha = j.id?.let { id -> raiz?.let { try { Ferramentas.ficha(it, id) } catch (e: Exception) { null } } } ?: emptyMap()
+            val saves = if (j.tipo == Catalogo.Tipo.PS2) j.id?.let { id -> raiz?.let { Ferramentas.savesDoJogo(it, id) } } else null
+            runOnUiThread { if (!isFinishing) mostrarDetalhes(j, ficha, saves) }
         }
     }
 
-    private fun mostrarDetalhes(j: Catalogo.Item, ficha: Map<String, String>) {
+    private fun mostrarDetalhes(j: Catalogo.Item, ficha: Map<String, String>, saves: Pair<String, List<String>>?) {
         val formato = when (j.tipo) {
             Catalogo.Tipo.PS2 -> if (j.compactado) "PS2 · ZSO" else "PS2 · ISO"
             Catalogo.Tipo.VCD -> "PS1 · POPStarter"
@@ -623,6 +626,11 @@ class MainActivity : Activity() {
             append(formato).append(" · ").append(String.format(Locale.getDefault(), "%.0f MiB", j.tamanho / 1048576.0)).append("\n")
             append(getString(R.string.jg_codigo, j.id ?: getString(R.string.ft_sem_codigo))).append("\n")
             append(j.rel)
+            saves?.let { (cartao, titulos) ->
+                append("\n\n").append(getString(R.string.vmc_detalhe, cartao, titulos.size))
+                for (t in titulos.take(6)) append("\n  • ").append(t)
+                if (titulos.size > 6) append("\n  …")
+            }
             if (j.foraDoLugar) append("\n\n").append(getString(R.string.jg_fora_lugar))
         }
         val b = AlertDialog.Builder(this).setTitle(ficha["Title"]?.takeIf { it.isNotBlank() } ?: GradeJogos.titulo(j))
@@ -726,6 +734,21 @@ class MainActivity : Activity() {
             if (m) pasta?.let { Ferramentas.rotina(this, it, forcar = true) }
         }
 
+        // Saves (VMC): opcional, um cartão por jogo como o RiptOPL
+        val cV = secao(getString(R.string.cfg_sec_vmc))
+        val subVmc = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), 0, 0, 0) }
+        fun mostrarSub(m: Boolean) { subVmc.visibility = if (m) View.VISIBLE else View.GONE }
+        opcao(cV, getString(R.string.vmc_sw), Ferramentas.PREF_VMC, false, { getString(R.string.vmc_ajuda) }) { m ->
+            mostrarSub(m)
+            // Ligou: mostra o que vai ser feito (quantos cartões, quantos saves) antes de mexer em qualquer coisa
+            if (m && pasta != null) { d.dismiss(); planejarVmc() }
+        }
+        opcao(subVmc, getString(R.string.vmc_sw_criar), Ferramentas.PREF_VMC_CRIAR, true)
+        opcao(subVmc, getString(R.string.vmc_sw_trazer), Ferramentas.PREF_VMC_TRAZER, true, { getString(R.string.vmc_ajuda_trazer) })
+        if (pasta != null) acao(subVmc, getString(R.string.vmc_btn)) { planejarVmc() }
+        cV.addView(subVmc)
+        mostrarSub(prefs.getBoolean(Ferramentas.PREF_VMC, false))
+
         // Ferramentas
         val cF = secao(getString(R.string.cfg_sec_ferramentas))
         if (pasta == null) cF.addView(texto(getString(R.string.ft_sem_pasta_escolhida), 13f))
@@ -824,6 +847,7 @@ class MainActivity : Activity() {
         if (abaJogos.visibility == View.VISIBLE) atualizarJogos()
         // A rotina automática achou conversões de PS1: pergunta antes (em qualquer aba)
         Ferramentas.pedido?.let { if (!Ferramentas.ocupado && !mostrandoPedido) mostrarOrganizacao(it) }
+        Ferramentas.pedidoVmc?.let { if (!Ferramentas.ocupado && !mostrandoPedido) mostrarVmc(it) }
     }
 
     /**
@@ -1098,6 +1122,38 @@ class MainActivity : Activity() {
             b.setPositiveButton(R.string.ok) { _, _ -> fazer(false) }
         }
         b.show()
+    }
+
+    /** Planeja os saves (um VMC por jogo) numa tarefa; o plano volta por [Ferramentas.pedidoVmc] e vira um diálogo. */
+    private fun planejarVmc() {
+        val pasta = pastaSalva() ?: return aviso(getString(R.string.av_escolha_pasta))
+        // O PS2 pode estar gravando num cartão: mexer nele agora pode estragar o save
+        if (Estado.rodando) return dialogo(getString(R.string.vmc_titulo), getString(R.string.vmc_pare_servidor))
+        Ferramentas.rodar(this, getString(R.string.vmc_procurando), silencioso = true) {
+            Ferramentas.pedidoVmc = Ferramentas.planejarVmc(this, pasta, Ferramentas.raizDe(this, pasta))
+            ""
+        }
+    }
+
+    private fun mostrarVmc(p: OrganizadorVmc.Plano) {
+        Ferramentas.pedidoVmc = null
+        if (isFinishing) return
+        val titulo = getString(R.string.vmc_titulo)
+        if (p.vazio) {
+            prefs.edit().putBoolean(Ferramentas.PREF_VMC_OK, true).apply()
+            val resumo = Ferramentas.resumoVmc(this, p)
+            return dialogo(titulo, getString(R.string.vmc_nada) + if (resumo.isEmpty()) "" else "\n\n$resumo")
+        }
+        mostrandoPedido = true
+        AlertDialog.Builder(this).setTitle(titulo).setMessage(Ferramentas.resumoVmc(this, p) + "\n\n" + getString(R.string.vmc_nada_apagado))
+            .setOnDismissListener { mostrandoPedido = false }
+            .setNegativeButton(R.string.cancelar, null)
+            .setPositiveButton(R.string.ok) { _, _ ->
+                if (Estado.rodando) return@setPositiveButton dialogo(titulo, getString(R.string.vmc_pare_servidor))
+                prefs.edit().putBoolean(Ferramentas.PREF_VMC_OK, true).apply()
+                tarefa(titulo) { _, r -> Ferramentas.executarVmc(this, p, r) }
+            }
+            .show()
     }
 
     /** Confere os arquivos dos loaders (POPStarter, Ember, Neutrino) e mostra a lista. */

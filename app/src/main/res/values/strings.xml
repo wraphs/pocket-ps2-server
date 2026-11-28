@@ -215,4 +215,26 @@
     <string name="prot_como_titulo">On the PS2 · %1$s</string>
     <string name="cfg_auto_iniciar">Start the server by itself when the PS2 cable connects</string>
     <string name="log_auto_iniciou">Cable connected: starting the server by itself.</string>
+    <string name="cfg_sec_vmc">Saves (VMC)</string>
+    <string name="vmc_titulo">Saves (VMC)</string>
+    <string name="vmc_sw">One virtual memory card (VMC) per game</string>
+    <string name="vmc_ajuda">Each PS2 game gets its own 8 MB card in the VMC folder, named the way RiptOPL names it (SLUS_209.46_0.bin; games in a series share one card). The app links the card to the game in its CFG, so OPL and RiptOPL use it right away.\n\nIt\'s optional: if you use a real memory card, MMCE or SD2PSX, leave it off.\n\nThe app only touches the cards while the server is stopped (the PS2 may be saving).</string>
+    <string name="vmc_sw_criar">Create a VMC for every game that doesn\'t have one (8 MB each)</string>
+    <string name="vmc_sw_trazer">Move loose saves into each game\'s VMC</string>
+    <string name="vmc_ajuda_trazer">Put the saves you have in the VMC folder: .psu files (uLaunchELF, EMS), save folders (with icon.sys) or other cards (.bin, PCSX2 .ps2, .mcd, .mc2).\n\nEach save goes to its game\'s card (by the code in the save name, like BASLUS-20946). Nothing is deleted: whatever was fully used goes to VMC/Importados. A save the game\'s card already has is not replaced.\n\nNot read yet: .max (Action Replay), .cbs (CodeBreaker), .xps/.sps (X-Port/SharkPort).</string>
+    <string name="vmc_btn">Organize saves now</string>
+    <string name="vmc_procurando">Looking for saves…</string>
+    <string name="vmc_pare_servidor">Stop the server first: the PS2 may be writing to a card, and touching it now could ruin the save.</string>
+    <string name="vmc_nada">Saves are already in order: every game has its own VMC.</string>
+    <string name="vmc_nada_apagado">Nothing is deleted.</string>
+    <string name="vmc_r_novos">💾 Create %1$d cards (%2$d MB)</string>
+    <string name="vmc_r_importar">📥 Move %1$d saves into the game\'s card:</string>
+    <string name="vmc_r_ligar">🔗 Link %1$d games to their card (CFG)</string>
+    <string name="vmc_r_guardar">📦 Keep %1$d originals in VMC/Importados</string>
+    <string name="vmc_r_ja_estavam">%1$d saves were already in the game\'s card.</string>
+    <string name="vmc_r_sem_jogo">%1$d saves belong to games that aren\'t in the list and stay where they are:</string>
+    <string name="vmc_feito">Saves: %1$d cards created, %2$d saves moved in, %3$d games linked.</string>
+    <string name="vmc_feito_guardados">%1$d originals in VMC/Importados.</string>
+    <string name="vmc_sem_espaco">No room for: %1$s</string>
+    <string name="vmc_detalhe">💾 VMC %1$s · %2$d saves</string>
 </resources>

@@ -17,6 +17,8 @@ import br.ps2ponte.core.fs.LocalTree
 import br.ps2ponte.core.fs.Sobreposicao
 import br.ps2ponte.core.fs.VFile
 import br.ps2ponte.core.fs.VHandle
+import br.ps2ponte.core.vmc.CartaoMemoria
+import br.ps2ponte.core.vmc.OrganizadorVmc
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -105,6 +107,12 @@ object Ferramentas {
     const val PREF_AUTO_TAR = "auto_tar"
     const val PREF_AUTO_ORGANIZAR = "auto_organizar"
     const val PREF_PS1_DESTINO = "ps1_destino"
+    /** Saves num VMC por jogo (desligado: muita gente usa cartão físico, MMCE, SD2PSX…). */
+    const val PREF_VMC = "vmc_por_jogo"
+    const val PREF_VMC_CRIAR = "vmc_criar"
+    const val PREF_VMC_TRAZER = "vmc_trazer"
+    /** A pessoa já viu e aceitou o plano uma vez (a rotina automática só roda depois disso). */
+    const val PREF_VMC_OK = "vmc_ok"
 
     private fun arqCatalogo(ctx: Context, pasta: String) = File(ctx.filesDir, "catalogo-${Integer.toHexString(pasta.hashCode())}.txt")
 
@@ -154,6 +162,12 @@ object Ferramentas {
             if (prefs.getBoolean(PREF_AUTO_TAR, false) && c.tarDesatualizado) {
                 msgs += ctx.getString(R.string.ft_auto_tar) + " " + empacotarArt(ctx, raiz)
                 atualizarCatalogo(ctx, pasta, raiz)
+            }
+            // Saves: um VMC por jogo (só com o servidor parado: o PS2 pode estar gravando num cartão)
+            // (e só depois do primeiro "ok" no diálogo: ligar e cancelar não sai criando cartões escondido)
+            if (prefs.getBoolean(PREF_VMC, false) && prefs.getBoolean(PREF_VMC_OK, false) && !Estado.rodando) {
+                val p = planejarVmc(ctx, pasta, raiz)
+                if (!p.vazio) msgs += executarVmc(ctx, p, raiz)
             }
             msgs.joinToString("\n")
         }
@@ -431,6 +445,60 @@ object Ferramentas {
         }?.toMap() ?: emptyMap()
     } catch (e: Exception) {
         emptyMap()
+    }
+
+    // ------------------------------------------------------------------ saves (VMC)
+
+    /** VMC pedido pelo botão, esperando o "ok" na tela. */
+    @Volatile var pedidoVmc: OrganizadorVmc.Plano? = null
+
+    /** Os jogos de PS2 da lista (com código) e o plano para deixar um VMC por jogo. */
+    fun planejarVmc(ctx: Context, pasta: String, raiz: VFile): OrganizadorVmc.Plano {
+        val prefs = ctx.getSharedPreferences("ps2ponte", Context.MODE_PRIVATE)
+        val c = catalogo ?: atualizarCatalogo(ctx, pasta, raiz)
+        val jogos = c.ps2.mapNotNull { i -> i.id?.let { OrganizadorVmc.JogoVmc(it, GradeJogos.titulo(i)) } }.distinctBy { it.id }
+        passo(0, -1, ctx.getString(R.string.vmc_procurando))
+        return OrganizadorVmc.planejar(raiz, jogos, prefs.getBoolean(PREF_VMC_CRIAR, true), prefs.getBoolean(PREF_VMC_TRAZER, true))
+    }
+
+    /** O que o plano vai fazer, para o diálogo de confirmação. */
+    fun resumoVmc(ctx: Context, p: OrganizadorVmc.Plano): String = buildString {
+        if (p.novos.isNotEmpty()) append(ctx.getString(R.string.vmc_r_novos, p.novos.size, p.novos.size * 8)).append("\n")
+        if (p.importar.isNotEmpty()) {
+            append(ctx.getString(R.string.vmc_r_importar, p.importar.size)).append("\n")
+            for (i in p.importar.take(12)) append("  • ").append(i.save.titulo).append(" → ").append(i.cartao).append("\n")
+            if (p.importar.size > 12) append("  …\n")
+        }
+        if (p.ligar.isNotEmpty()) append(ctx.getString(R.string.vmc_r_ligar, p.ligar.size)).append("\n")
+        if (p.guardar.isNotEmpty()) append(ctx.getString(R.string.vmc_r_guardar, p.guardar.size)).append("\n")
+        if (p.jaEstavam > 0) append(ctx.getString(R.string.vmc_r_ja_estavam, p.jaEstavam)).append("\n")
+        if (p.semJogo.isNotEmpty()) {
+            append("\n").append(ctx.getString(R.string.vmc_r_sem_jogo, p.semJogo.size)).append("\n")
+            for (s in p.semJogo.take(8)) append("  • ").append(s).append("\n")
+            if (p.semJogo.size > 8) append("  …\n")
+        }
+        for (a in p.avisos) append("⚠ ").append(a).append("\n")
+    }.trim()
+
+    fun executarVmc(ctx: Context, p: OrganizadorVmc.Plano, raiz: VFile): String {
+        val r = OrganizadorVmc.executar(p, raiz.usableSpace()) { feito, total, texto -> passo(feito.toLong(), total.toLong(), texto) }
+        return buildString {
+            append(ctx.getString(R.string.vmc_feito, r.criados, r.importados, r.ligados))
+            if (r.guardados > 0) append(" ").append(ctx.getString(R.string.vmc_feito_guardados, r.guardados))
+            if (r.jaEstavam > 0) append(" ").append(ctx.getString(R.string.vmc_r_ja_estavam, r.jaEstavam))
+            if (r.semEspaco.isNotEmpty()) append("\n⚠ ").append(ctx.getString(R.string.vmc_sem_espaco, r.semEspaco.joinToString(", ")))
+            for (e in r.erros) append("\n⚠ ").append(e)
+            if (p.semJogo.isNotEmpty()) append("\n").append(ctx.getString(R.string.vmc_r_sem_jogo, p.semJogo.size))
+        }
+    }
+
+    /** Cartão do jogo e os títulos dos saves nele (para a tela de detalhes); null se o jogo não tem VMC. */
+    fun savesDoJogo(raiz: VFile, id: String): Pair<String, List<String>>? = try {
+        OrganizadorVmc.cartaoDoJogo(raiz, id)?.let { (nome, f) ->
+            nome to CartaoMemoria.abrir(ler(f)).saves().map { it.titulo }
+        }
+    } catch (e: Exception) {
+        null
     }
 
     /** Arquivos dos loaders (POPStarter, Ember, Neutrino, pastas do OPL). */
